@@ -1,7 +1,10 @@
-import requests
-import pandas as pd
+import csv
+import math
 from datetime import datetime
-import os
+from pathlib import Path
+
+import pandas as pd
+import requests
 
 # 1. 设定我们要抓取的数据接口 (这里以免费获取东京实时天气为例)
 # 【核心修改点 1】: 在 URL 末尾增加了 &timezone=Asia/Tokyo 
@@ -9,34 +12,48 @@ import os
 # （如果你抓取的是中国城市，可以改为 timezone=Asia/Shanghai）
 url = "https://api.open-meteo.com/v1/forecast?latitude=35.6895&longitude=139.6917&current_weather=true&timezone=Asia/Tokyo"
 
-print("🔄 正在向气象接口发送请求...")
-response = requests.get(url)
-data = response.json() # 将抓取到的数据转换为字典格式
 
-# 2. 提取我们需要的数据字段
-temp = data['current_weather']['temperature']    # 温度
-windspeed = data['current_weather']['windspeed'] # 风速
-time_str = data['current_weather']['time']       # 时间 (原本是 '2026-05-08T11:00' 这种带 T 的格式)
+def main(file_name="weather_data.csv"):
+    print("🔄 正在向气象接口发送请求...")
+    response = requests.get(url, timeout=30)
+    response.raise_for_status()
+    weather = response.json()['current_weather']
 
-# 【核心修改点 2】: 优化时间显示格式
-# 将带 'T' 的字符串转换为我们习惯的 "年-月-日 时:分:秒" 格式
-parsed_time = datetime.strptime(time_str, "%Y-%m-%dT%H:%M")
-formatted_time = parsed_time.strftime("%Y-%m-%d %H:%M:%S")
+    # 2. 先校验观测值，避免把缺失或无效的数据写成空白单元格。
+    temp = weather['temperature']
+    windspeed = weather['windspeed']
+    for value in (temp, windspeed):
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError("温度或风速不是有效数值")
 
-print(f"✅ 抓取成功！当前时间: {formatted_time}, 温度: {temp}℃, 风速: {windspeed}km/h")
+    time_str = weather['time']
+    parsed_time = datetime.strptime(time_str, "%Y-%m-%dT%H:%M")
+    formatted_time = parsed_time.strftime("%Y-%m-%d %H:%M:%S")
 
-# 3. 将数据打包成 Pandas 的 DataFrame (表格格式)
-df_new = pd.DataFrame({
-    'Date': [formatted_time],  # 填入转换好格式的当地时间
-    'Temperature_C': [temp],
-    'WindSpeed_kmh': [windspeed]
-})
+    # 3. 将数据打包成 Pandas 的 DataFrame (表格格式)
+    df_new = pd.DataFrame({
+        'Date': [formatted_time],
+        'Temperature_C': [temp],
+        'WindSpeed_kmh': [windspeed]
+    })
 
-# 4. 将数据保存到 CSV 文件中 (如果文件不存在就新建，存在就在末尾追加)
-file_name = "weather_data.csv"
-if os.path.exists(file_name):
-    df_new.to_csv(file_name, mode='a', header=False, index=False)
-    print("📝 数据已追加到旧文件中。")
-else:
-    df_new.to_csv(file_name, mode='w', header=True, index=False)
-    print("✨ 创建了新文件并写入数据。")
+    # 4. 按观测时间去重，兼容早期 CSV 中保留 T 的时间格式。
+    path = Path(file_name)
+    existing = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    if existing:
+        rows = csv.DictReader(existing.splitlines())
+        if rows.fieldnames != list(df_new.columns):
+            raise ValueError("CSV 表头不匹配，请先检查已有文件")
+        if any(row['Date'] in (formatted_time, time_str) for row in rows):
+            print(f"已保存 {formatted_time} 的观测，跳过重复写入。")
+            return
+
+    with path.open("a", encoding="utf-8", newline="") as output:
+        if existing and not existing.endswith("\n"):
+            output.write("\n")
+        df_new.to_csv(output, header=not existing, index=False)
+    print(f"✅ 已保存 {formatted_time} 的观测，温度: {temp}℃, 风速: {windspeed}km/h")
+
+
+if __name__ == "__main__":
+    main()

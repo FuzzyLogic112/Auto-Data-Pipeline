@@ -32,7 +32,9 @@ pip install requests pandas
 python crawler.py
 ```
 
-会在当前目录生成或追加 `weather_data.csv`。
+会在当前目录生成或追加 `weather_data.csv`。相同观测时间只保存首次成功获取的记录，同一天不同时间的观测仍会分别保存。请求失败、温度或风速无效时，脚本会报错并保留原文件。
+
+运行 `python -m unittest` 可离线测试，测试使用模拟接口和临时 CSV。
 
 ## 换一个城市 / 换一套数据
 
